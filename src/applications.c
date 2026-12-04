@@ -2,32 +2,22 @@
 
 #include "applications.h"
 
+#include <gio/gdesktopappinfo.h>
+
 #include <ctype.h>
-#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
+#include <spawn.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
-enum { MAX_EXEC_ARGUMENTS = 64 };
+#include <glib.h>
 
-static char *trim(char *text)
-{
-    while (isspace((unsigned char)*text)) {
-        ++text;
-    }
-    char *end = text + strlen(text);
-    while (end > text && isspace((unsigned char)end[-1])) {
-        *--end = '\0';
-    }
-    return text;
-}
+extern char **environ;
 
 static int executable_available(const char *name)
 {
@@ -64,42 +54,47 @@ static int executable_available(const char *name)
     return found;
 }
 
-static int desktop_entry_executable(const char *exec)
+static void copy_text(char *destination, size_t size, const char *source)
 {
-    char command[APPLICATION_EXEC_SIZE];
-    size_t length = 0;
-    int quoted = 0;
-    int escaped = 0;
-
-    for (const char *cursor = exec; *cursor != '\0'; ++cursor) {
-        char character = *cursor;
-        if (escaped) {
-            if (length + 1 < sizeof(command)) {
-                command[length++] = character;
-            }
-            escaped = 0;
-        } else if (character == '\\') {
-            escaped = 1;
-        } else if (character == '"') {
-            quoted = !quoted;
-        } else if (!quoted && isspace((unsigned char)character)) {
-            break;
-        } else if (length + 1 < sizeof(command)) {
-            command[length++] = character;
-        }
+    if (source != NULL) {
+        g_strlcpy(destination, source, size);
     }
-    command[length] = '\0';
-    return !quoted && executable_available(command);
 }
 
-static int read_desktop_entry(const char *path, Application *application,
-                              int allow_no_display)
+static void copy_icon(Application *application, GIcon *icon)
 {
-    FILE *file = fopen(path, "r");
-    if (file == NULL) {
+    if (icon == NULL) {
+        return;
+    }
+    if (G_IS_THEMED_ICON(icon)) {
+        const char *const *names = g_themed_icon_get_names(G_THEMED_ICON(icon));
+        copy_text(application->icon, sizeof(application->icon),
+                  names != NULL ? names[0] : NULL);
+    } else if (G_IS_FILE_ICON(icon)) {
+        GFile *file = g_file_icon_get_file(G_FILE_ICON(icon));
+        char *path = g_file_get_path(file);
+        copy_text(application->icon, sizeof(application->icon), path);
+        g_free(path);
+    }
+}
+
+static int copy_app_info(GDesktopAppInfo *info, const char *path,
+                         Application *application, int allow_no_display)
+{
+    if (g_desktop_app_info_get_is_hidden(info) ||
+        g_desktop_app_info_get_boolean(info, "Terminal") ||
+        (!allow_no_display && !g_app_info_should_show(G_APP_INFO(info)))) {
+        return 0;
+    }
+    char *try_exec = g_desktop_app_info_get_string(info, "TryExec");
+    int try_exec_available = try_exec == NULL ||
+        executable_available(try_exec);
+    g_free(try_exec);
+    if (!try_exec_available) {
         return 0;
     }
 
+<<<<<<< HEAD
     int in_entry = 0;
     int valid_type = 0;
     int hidden = 0;
@@ -151,17 +146,24 @@ static int read_desktop_entry(const char *path, Application *application,
         } else if (strcmp(key, "Icon") == 0) {
             snprintf(application->icon, sizeof(application->icon), "%s", value);
         }
+=======
+    copy_text(application->name, sizeof(application->name),
+              g_app_info_get_name(G_APP_INFO(info)));
+    copy_text(application->exec, sizeof(application->exec),
+              g_app_info_get_commandline(G_APP_INFO(info)));
+    copy_text(application->executable, sizeof(application->executable),
+              g_app_info_get_executable(G_APP_INFO(info)));
+    copy_text(application->categories, sizeof(application->categories),
+              g_desktop_app_info_get_categories(info));
+    copy_text(application->desktop_id, sizeof(application->desktop_id),
+              g_app_info_get_id(G_APP_INFO(info)));
+    copy_text(application->path, sizeof(application->path),
+              g_desktop_app_info_get_filename(info));
+    if (application->path[0] == '\0') {
+        copy_text(application->path, sizeof(application->path), path);
+>>>>>>> d098df8 (Fix desktop process and session stability)
     }
-    free(line);
-    fclose(file);
-
-    if (!valid_type || hidden || (no_display && !allow_no_display) ||
-        application->name[0] == '\0' ||
-        application->exec[0] == '\0' ||
-        !desktop_entry_executable(application->exec)) {
-        return 0;
-    }
-    snprintf(application->path, sizeof(application->path), "%s", path);
+    copy_icon(application, g_app_info_get_icon(G_APP_INFO(info)));
     return 1;
 }
 
@@ -172,54 +174,13 @@ int application_load_desktop_file(const char *path, Application *application,
         return 0;
     }
     memset(application, 0, sizeof(*application));
-    return read_desktop_entry(path, application, allow_no_display);
-}
-
-static int has_desktop_id(const Application *applications, size_t count,
-                          const char *desktop_id)
-{
-    for (size_t i = 0; i < count; ++i) {
-        if (strcmp(applications[i].desktop_id, desktop_id) == 0) {
-            return 1;
-        }
+    GDesktopAppInfo *info = g_desktop_app_info_new_from_filename(path);
+    if (info == NULL) {
+        return 0;
     }
-    return 0;
-}
-
-static void scan_applications_directory(const char *directory,
-                                        Application *applications,
-                                        size_t capacity, size_t *count)
-{
-    DIR *entries = opendir(directory);
-    if (entries == NULL) {
-        return;
-    }
-
-    struct dirent *entry;
-    while (*count < capacity && (entry = readdir(entries)) != NULL) {
-        size_t name_length = strlen(entry->d_name);
-        if (name_length < 9 ||
-            strcmp(entry->d_name + name_length - 8, ".desktop") != 0) {
-            continue;
-        }
-
-        char path[PATH_MAX];
-        int path_length = snprintf(path, sizeof(path), "%s/%s",
-                                   directory, entry->d_name);
-        if (path_length <= 0 || (size_t)path_length >= sizeof(path) ||
-            has_desktop_id(applications, *count, entry->d_name)) {
-            continue;
-        }
-
-        Application application = {0};
-        if (!read_desktop_entry(path, &application, 0)) {
-            continue;
-        }
-        snprintf(application.desktop_id, sizeof(application.desktop_id),
-                 "%s", entry->d_name);
-        applications[(*count)++] = application;
-    }
-    closedir(entries);
+    int loaded = copy_app_info(info, path, application, allow_no_display);
+    g_object_unref(info);
+    return loaded;
 }
 
 static int compare_applications(const void *left, const void *right)
@@ -236,52 +197,36 @@ size_t applications_load(Application *applications, size_t capacity)
     }
 
     size_t count = 0;
-    const char *data_home = getenv("XDG_DATA_HOME");
-    char local_directory[PATH_MAX];
-    if (data_home != NULL && data_home[0] != '\0') {
-        int length = snprintf(local_directory, sizeof(local_directory),
-                              "%s/applications", data_home);
-        if (length < 0 || (size_t)length >= sizeof(local_directory)) {
-            local_directory[0] = '\0';
+    int truncated = 0;
+    GList *infos = g_app_info_get_all();
+    GHashTable *seen = g_hash_table_new(g_str_hash, g_str_equal);
+    for (GList *node = infos; node != NULL; node = node->next) {
+        GAppInfo *app_info = node->data;
+        if (!G_IS_DESKTOP_APP_INFO(app_info) ||
+            !g_app_info_should_show(app_info)) {
+            continue;
         }
-    } else {
-        const char *home = getenv("HOME");
-        if (home != NULL && home[0] != '\0') {
-            int length = snprintf(local_directory, sizeof(local_directory),
-                                  "%s/.local/share/applications", home);
-            if (length < 0 || (size_t)length >= sizeof(local_directory)) {
-                local_directory[0] = '\0';
-            }
-        } else {
-            local_directory[0] = '\0';
+        const char *id = g_app_info_get_id(app_info);
+        if (id == NULL || g_hash_table_contains(seen, id)) {
+            continue;
+        }
+        g_hash_table_add(seen, (gpointer)id);
+        if (count == capacity) {
+            truncated = 1;
+            break;
+        }
+        Application application = {0};
+        if (copy_app_info(G_DESKTOP_APP_INFO(app_info), NULL,
+                          &application, 0)) {
+            applications[count++] = application;
         }
     }
-    if (local_directory[0] != '\0') {
-        scan_applications_directory(local_directory, applications, capacity, &count);
-    }
-
-    const char *data_directories = getenv("XDG_DATA_DIRS");
-    if (data_directories == NULL || data_directories[0] == '\0') {
-        data_directories = "/usr/local/share:/usr/share";
-    }
-    char *copy = strdup(data_directories);
-    if (copy != NULL) {
-        char *save = NULL;
-        for (char *directory = strtok_r(copy, ":", &save);
-             directory != NULL && count < capacity;
-             directory = strtok_r(NULL, ":", &save)) {
-            char applications_directory[PATH_MAX];
-            int length = snprintf(applications_directory,
-                                  sizeof(applications_directory),
-                                  "%s/applications", directory);
-            if (length > 0 && (size_t)length < sizeof(applications_directory)) {
-                scan_applications_directory(applications_directory, applications,
-                                            capacity, &count);
-            }
-        }
-        free(copy);
-    }
+    g_hash_table_unref(seen);
+    g_list_free_full(infos, g_object_unref);
     qsort(applications, count, sizeof(*applications), compare_applications);
+    if (truncated) {
+        fprintf(stderr, "Application list limit reached (%zu).\n", capacity);
+    }
     return count;
 }
 
@@ -311,8 +256,9 @@ int application_matches(const Application *application, const char *query)
            contains_case_insensitive(application->exec, query);
 }
 
-static void free_arguments(char **arguments, size_t count)
+static void application_child_exited(GPid pid, gint status, gpointer data)
 {
+<<<<<<< HEAD
     for (size_t i = 0; i < count; ++i) {
         free(arguments[i]);
     }
@@ -411,25 +357,30 @@ static int build_arguments(const Application *application, char **arguments,
     arguments[count] = NULL;
     *argument_count = count;
     return 1;
+=======
+    (void)status;
+    (void)data;
+    g_spawn_close_pid(pid);
+>>>>>>> d098df8 (Fix desktop process and session stability)
 }
 
 static int launch_arguments(char **arguments)
 {
-    pid_t child = fork();
-    if (child == 0) {
-        execvp(arguments[0], arguments);
-        perror("Could not start application");
-        _exit(127);
-    }
-    if (child < 0) {
-        perror("Could not start application");
+    pid_t child;
+    int error = posix_spawnp(&child, arguments[0], NULL, NULL, arguments,
+                             environ);
+    if (error != 0) {
+        fprintf(stderr, "Could not start application %s: %s\n",
+                arguments[0], strerror(error));
         return 0;
     }
+    g_child_watch_add(child, application_child_exited, NULL);
     return 1;
 }
 
 int application_launch(const Application *application)
 {
+<<<<<<< HEAD
     return application_launch_with_catalog(application, NULL, 0);
 }
 
@@ -540,6 +491,29 @@ int application_launch_with_catalog(const Application *application,
     }
     launched = launch_arguments(arguments);
     free_arguments(arguments, argument_count);
+=======
+    if (application == NULL) {
+        return 0;
+    }
+    GDesktopAppInfo *info = application->path[0] != '\0'
+        ? g_desktop_app_info_new_from_filename(application->path)
+        : g_desktop_app_info_new(application->desktop_id);
+    if (info == NULL) {
+        fprintf(stderr, "Could not reload application entry %s\n",
+                application->path[0] != '\0' ? application->path :
+                                                application->desktop_id);
+        return 0;
+    }
+    GError *error = NULL;
+    int launched = g_app_info_launch(G_APP_INFO(info), NULL, NULL, &error);
+    if (!launched) {
+        fprintf(stderr, "Could not start application %s: %s\n",
+                application->name,
+                error != NULL ? error->message : "unknown launch error");
+    }
+    g_clear_error(&error);
+    g_object_unref(info);
+>>>>>>> d098df8 (Fix desktop process and session stability)
     return launched;
 }
 
@@ -594,8 +568,10 @@ static int known_kind_executable(const Application *application,
         ? sizeof(browsers) / sizeof(browsers[0])
         : sizeof(file_managers) / sizeof(file_managers[0]);
 
+    const char *executable = strrchr(application->executable, '/');
+    executable = executable != NULL ? executable + 1 : application->executable;
     for (size_t i = 0; i < count; ++i) {
-        if (strstr(application->exec, names[i]) != NULL) {
+        if (strcmp(executable, names[i]) == 0) {
             return 1;
         }
     }

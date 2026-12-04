@@ -1,12 +1,11 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "appearance.h"
+#include "user_config.h"
 
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 static const AppearanceTheme themes[] = {
@@ -28,25 +27,16 @@ static const size_t theme_count = sizeof(themes) / sizeof(themes[0]);
 static const size_t background_count =
     sizeof(backgrounds) / sizeof(backgrounds[0]);
 
-static int config_path(char *path, size_t size)
-{
-    const char *home = getenv("HOME");
-    if (home == NULL || home[0] == '\0') {
-        return 0;
-    }
-    int length = snprintf(path, size,
-                          "%s/.config/simple-desktop/appearance", home);
-    return length > 0 && (size_t)length < size;
-}
-
 void appearance_init(Appearance *appearance)
 {
-    memset(appearance, 0, sizeof(*appearance));
-    char path[1200];
-    if (!config_path(path, sizeof(path))) {
+    if (appearance == NULL) {
         return;
     }
+    memset(appearance, 0, sizeof(*appearance));
+    char *path = field_config_path("appearance");
+    if (path == NULL) return;
     FILE *file = fopen(path, "r");
+    g_free(path);
     if (file == NULL) {
         return;
     }
@@ -74,44 +64,19 @@ void appearance_init(Appearance *appearance)
 
 int appearance_save(const Appearance *appearance)
 {
-    char path[1200];
-    if (!config_path(path, sizeof(path))) {
-        fprintf(stderr, "Cannot save appearance without a home directory.\n");
+    if (appearance == NULL) {
         return 0;
     }
-    const char *home = getenv("HOME");
-    char config_directory[1200];
-    int config_length = snprintf(config_directory, sizeof(config_directory),
-                                 "%s/.config", home);
-    if (config_length < 0 || (size_t)config_length >= sizeof(config_directory) ||
-        (mkdir(config_directory, 0700) != 0 && errno != EEXIST)) {
-        perror("Could not create user configuration directory");
-        return 0;
-    }
-    char directory[1200];
-    int directory_length = snprintf(directory, sizeof(directory),
-                                    "%s/.config/simple-desktop", home);
-    if (directory_length < 0 || (size_t)directory_length >= sizeof(directory) ||
-        (mkdir(directory, 0700) != 0 && errno != EEXIST)) {
-        perror("Could not create appearance settings directory");
-        return 0;
-    }
-    FILE *file = fopen(path, "w");
-    if (file == NULL) {
-        perror("Could not save appearance settings");
-        return 0;
-    }
-    int failed = fprintf(file, "%d\n%d\n%d\n%s\n", appearance->theme,
-                         appearance->background, appearance->image_enabled,
-                         appearance->image_path) < 0;
-    if (fclose(file) != 0) {
-        failed = 1;
-    }
-    if (failed) {
-        perror("Could not write appearance settings");
-        return 0;
-    }
-    return 1;
+    char *path = field_config_path("appearance");
+    char *contents = g_strdup_printf("%d\n%d\n%d\n%s\n", appearance->theme,
+                                     appearance->background,
+                                     appearance->image_enabled,
+                                     appearance->image_path);
+    int saved = path != NULL && contents != NULL &&
+                field_config_write_atomic(path, contents);
+    g_free(contents);
+    g_free(path);
+    return saved;
 }
 
 size_t appearance_theme_count(void)

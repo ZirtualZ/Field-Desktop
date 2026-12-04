@@ -27,6 +27,8 @@ Build requirements:
 
 - A C11 compiler and `make`.
 - GTK 4.12 or newer with its X11 backend.
+- GLib/GIO Unix development files (`gio-unix-2.0`) for desktop-entry
+  discovery and launching.
 - Xlib, XRandR, and Xft development libraries.
 - `pkg-config`.
 
@@ -61,10 +63,24 @@ the generated binaries:
 make clean
 ```
 
+<<<<<<< HEAD
 Run the focused application-entry check with:
 
 ```sh
 make check-applications
+=======
+Run the headless regression tests with:
+
+```sh
+make check
+```
+
+The X11 characterization test is separate and needs Xephyr, xdotool, xdpyinfo,
+xwininfo, and xterm. Run it from an existing X11 session with:
+
+```sh
+./tests/characterize.sh --verify
+>>>>>>> d098df8 (Fix desktop process and session stability)
 ```
 
 ## Run
@@ -164,12 +180,20 @@ Each active display gets its own desktop surface, top panel, and taskbar. The wi
 │   ├── applications.c    # Installed application discovery and launching
 │   ├── appearance.c      # Theme and wallpaper preferences
 │   ├── desktop_items.c   # Desktop-folder discovery and opening
+│   ├── user_config.c     # XDG-aware paths and atomic preference writes
 │   └── wm.c              # Floating window manager
+<<<<<<< HEAD
 ├── tests/                # Application-entry and X11 characterization tests
+=======
+├── tests/                # X11 characterization test and screenshots
+├── docs/                 # Engine IPC and rendering investigation
+├── prototypes/           # Isolated renderer experiments
+>>>>>>> d098df8 (Fix desktop process and session stability)
 ├── Makefile
 └── LICENSE
 ```
 
+<<<<<<< HEAD
 ## Improvement backlog
 
 The following items are based on current implementation behavior and are
@@ -239,6 +263,11 @@ claims that the features already exist.
   settings before the new contents are complete. Write to a temporary file in
   the same directory and rename it into place only after a successful write;
   verify an interrupted or failed save leaves the previous preferences intact.
+=======
+See [the rendering investigation](docs/rendering-investigation.md) for the
+WebKitGTK prototype, comparison, and benchmark status. The prototype is not a
+production renderer and does not have permission to launch applications.
+>>>>>>> d098df8 (Fix desktop process and session stability)
 
 ## License
 

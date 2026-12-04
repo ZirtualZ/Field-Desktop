@@ -60,6 +60,7 @@ typedef struct {
     GtkWidget *icon_theme_dropdown;
     GtkCssProvider *styles;
     int command_selection_failed;
+    int randr_event_base;
     int top_panel;
     int desktop_files;
     int taskbar;
@@ -67,7 +68,6 @@ typedef struct {
     int window_manager_failed;
     guint x_source;
     guint items_source;
-    guint monitor_source;
     guint wm_source;
 } ShellState;
 

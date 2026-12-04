@@ -50,6 +50,7 @@ for tool in grep head pgrep mktemp; do
         exit 1
     }
 done
+make -C "$ROOT" tests/wm-capacity
 if [ "$RECORD" -eq 1 ]; then
     for tool in import ps awk getconf wc; do
         command -v "$tool" >/dev/null 2>&1 || {
@@ -250,6 +251,8 @@ wait "$XTERM_PID" 2>/dev/null || true
 XTERM_PID=
 sleep 0.5
 capture test-window-closed
+
+DISPLAY="$TEST_DISPLAY" "$ROOT/tests/wm-capacity"
 
 if [ "$1" = "--verify" ]; then
     printf 'GTK shell and WM smoke checks passed.\n'

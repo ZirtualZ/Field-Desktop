@@ -10,6 +10,17 @@
 void desktop_view_center_window(ShellState *state, GtkWidget *window,
                                 int width, int height)
 {
+    MonitorGeometry monitor = state->monitor_count > 0
+        ? state->monitors[0]
+        : (MonitorGeometry){0, 0, DisplayWidth(state->xdisplay,
+                                               DefaultScreen(state->xdisplay)),
+                            DisplayHeight(state->xdisplay,
+                                          DefaultScreen(state->xdisplay))};
+    if (width > monitor.width) width = monitor.width;
+    if (height > monitor.height) height = monitor.height;
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    gtk_window_set_default_size(GTK_WINDOW(window), width, height);
     gtk_widget_realize(window);
     GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(window));
     if (surface == NULL || !GDK_IS_X11_SURFACE(surface)) {
@@ -19,15 +30,10 @@ void desktop_view_center_window(ShellState *state, GtkWidget *window,
     G_GNUC_BEGIN_IGNORE_DEPRECATIONS
     Window xid = gdk_x11_surface_get_xid(surface);
     G_GNUC_END_IGNORE_DEPRECATIONS
-    MonitorGeometry monitor = state->monitor_count > 0
-        ? state->monitors[0]
-        : (MonitorGeometry){0, 0, DisplayWidth(state->xdisplay,
-                                               DefaultScreen(state->xdisplay)),
-                            DisplayHeight(state->xdisplay,
-                                          DefaultScreen(state->xdisplay))};
-    XMoveWindow(state->xdisplay, xid,
-                monitor.x + (monitor.width - width) / 2,
-                monitor.y + (monitor.height - height) / 2);
+    XMoveResizeWindow(state->xdisplay, xid,
+                      monitor.x + (monitor.width - width) / 2,
+                      monitor.y + (monitor.height - height) / 2,
+                      (unsigned int)width, (unsigned int)height);
     XSync(state->xdisplay, False);
 }
 

@@ -10,6 +10,7 @@
 #include <X11/extensions/Xrandr.h>
 
 #include <errno.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +18,7 @@
 #include <unistd.h>
 
 enum {
-    MAX_CLIENTS = 128,
+    INITIAL_CLIENT_CAPACITY = 128,
     TITLE_HEIGHT = 38,
     MIN_WIDTH = 240,
     MIN_HEIGHT = 140,
@@ -42,8 +43,9 @@ typedef struct {
 
 static Display *display;
 static Window root;
-static ManagedWindow clients[MAX_CLIENTS];
+static ManagedWindow *clients;
 static int client_count;
+static int client_capacity;
 static int focused = -1;
 static int next_position;
 static unsigned long frame_color;
@@ -186,6 +188,9 @@ static void taskbar_layout(int width, int *button_width, int *shown,
                            int *offset)
 {
     int available = width - 24;
+    if (available < 1) {
+        available = 1;
+    }
     *button_width = client_count > 0 ? available / client_count : available;
     if (*button_width < TASKBAR_BUTTON_MIN_WIDTH) {
         *button_width = TASKBAR_BUTTON_MIN_WIDTH;
@@ -208,6 +213,66 @@ static int find_client(Window window)
         }
     }
     return -1;
+}
+
+static int client_supports_protocol(Window client, Atom protocol)
+{
+    Atom *supported = NULL;
+    int count = 0;
+    int found = 0;
+    if (XGetWMProtocols(display, client, &supported, &count)) {
+        for (int i = 0; i < count; ++i) {
+            if (supported[i] == protocol) {
+                found = 1;
+                break;
+            }
+        }
+    }
+    if (supported != NULL) {
+        XFree(supported);
+    }
+    return found;
+}
+
+static int reserve_client(void)
+{
+    if (client_count < client_capacity) {
+        return 1;
+    }
+    if (client_capacity > INT_MAX / 2) {
+        return 0;
+    }
+    int capacity = client_capacity == 0 ? INITIAL_CLIENT_CAPACITY
+                                        : client_capacity * 2;
+    ManagedWindow *expanded = realloc(clients,
+                                      (size_t)capacity * sizeof(*clients));
+    if (expanded == NULL) {
+        return 0;
+    }
+    clients = expanded;
+    client_capacity = capacity;
+    return 1;
+}
+
+static void constrain_window(ManagedWindow *managed, MonitorGeometry monitor)
+{
+    int max_width = monitor.width - RESIZE_BORDER;
+    int max_height = monitor.height - TITLE_HEIGHT - RESIZE_BORDER -
+        (taskbar_enabled ? TASKBAR_HEIGHT : 0);
+    if (max_width < 1) max_width = 1;
+    if (max_height < 1) max_height = 1;
+    if (managed->width > max_width) managed->width = max_width;
+    if (managed->height > max_height) managed->height = max_height;
+
+    int max_x = monitor.x + monitor.width - managed->width - RESIZE_BORDER;
+    int max_y = monitor.y + monitor.height - managed->height - TITLE_HEIGHT -
+        RESIZE_BORDER - (taskbar_enabled ? TASKBAR_HEIGHT : 0);
+    if (max_x < monitor.x) max_x = monitor.x;
+    if (max_y < monitor.y) max_y = monitor.y;
+    if (managed->x < monitor.x) managed->x = monitor.x;
+    if (managed->x > max_x) managed->x = max_x;
+    if (managed->y < monitor.y) managed->y = monitor.y;
+    if (managed->y > max_y) managed->y = max_y;
 }
 
 static int is_desktop_surface(Window window)
@@ -303,8 +368,28 @@ static void focus_client(int index)
     }
     focused = index;
     XRaiseWindow(display, clients[index].frame);
-    XSetInputFocus(display, clients[index].client, RevertToPointerRoot,
-                   CurrentTime);
+    Window client = clients[index].client;
+    XWMHints *hints = XGetWMHints(display, client);
+    int accepts_input = hints == NULL || (hints->flags & InputHint) == 0 ||
+        hints->input;
+    if (hints != NULL) {
+        XFree(hints);
+    }
+    if (accepts_input) {
+        XSetInputFocus(display, client, RevertToPointerRoot, CurrentTime);
+    }
+    Atom take_focus = XInternAtom(display, "WM_TAKE_FOCUS", False);
+    if (client_supports_protocol(client, take_focus)) {
+        XEvent message;
+        memset(&message, 0, sizeof(message));
+        message.xclient.type = ClientMessage;
+        message.xclient.window = client;
+        message.xclient.message_type = XInternAtom(display, "WM_PROTOCOLS", False);
+        message.xclient.format = 32;
+        message.xclient.data.l[0] = (long)take_focus;
+        message.xclient.data.l[1] = CurrentTime;
+        XSendEvent(display, client, False, NoEventMask, &message);
+    }
     draw_frame(index);
     draw_taskbar();
     for (size_t i = 0; i < monitor_count; ++i) {
@@ -338,7 +423,12 @@ static void manage_window(Window client)
         XLowerWindow(display, client);
         return;
     }
-    if (client_count >= MAX_CLIENTS) {
+    if (!reserve_client()) {
+        fprintf(stderr, "simple-wm: cannot allocate a window registry entry; mapping %lu without a frame\n",
+                client);
+        XMapWindow(display, client);
+        XRaiseWindow(display, client);
+        XSetInputFocus(display, client, RevertToPointerRoot, CurrentTime);
         return;
     }
 
@@ -369,17 +459,6 @@ static void manage_window(Window client)
             }
         }
     }
-    int available_height = monitor.height -
-        (taskbar_enabled ? TASKBAR_HEIGHT : 0);
-    if (monitor.width - RESIZE_BORDER >= MIN_WIDTH &&
-        managed->width > monitor.width - RESIZE_BORDER) {
-        managed->width = monitor.width - RESIZE_BORDER;
-    }
-    if (available_height - TITLE_HEIGHT - RESIZE_BORDER >= MIN_HEIGHT &&
-        managed->height >
-            available_height - TITLE_HEIGHT - RESIZE_BORDER) {
-        managed->height = available_height - TITLE_HEIGHT - RESIZE_BORDER;
-    }
     managed->x = attributes.x;
     managed->y = attributes.y;
     if (managed->x == 0 && managed->y == 0) {
@@ -387,15 +466,7 @@ static void manage_window(Window client)
         managed->y = monitor.y + 36 + (next_position % 6) * 30;
     }
     ++next_position;
-    int max_x = monitor.x + monitor.width - managed->width - RESIZE_BORDER;
-    int max_y = monitor.y + available_height - managed->height -
-                TITLE_HEIGHT - RESIZE_BORDER;
-    if (managed->x > max_x) {
-        managed->x = max_x > monitor.x ? max_x : monitor.x;
-    }
-    if (managed->y > max_y) {
-        managed->y = max_y > monitor.y ? max_y : monitor.y;
-    }
+    constrain_window(managed, monitor);
 
     XSetWindowAttributes frame_attributes;
     frame_attributes.override_redirect = True;
@@ -408,6 +479,15 @@ static void manage_window(Window client)
                                    1, CopyFromParent, InputOutput, CopyFromParent,
                                    CWOverrideRedirect | CWBackPixel | CWEventMask,
                                    &frame_attributes);
+    if (managed->frame == None) {
+        --client_count;
+        XMapWindow(display, client);
+        XRaiseWindow(display, client);
+        XSetInputFocus(display, client, RevertToPointerRoot, CurrentTime);
+        fprintf(stderr, "simple-wm: could not create a frame for window %lu\n",
+                client);
+        return;
+    }
 
     XAddToSaveSet(display, client);
     XSelectInput(display, client, StructureNotifyMask | PropertyChangeMask);
@@ -425,13 +505,21 @@ static void manage_window(Window client)
     }
 }
 
-static void forget_client(int index)
+static void forget_client(int index, int client_destroyed)
 {
     if (index < 0 || index >= client_count) {
         return;
     }
     Window frame = clients[index].frame;
+    Window client = clients[index].client;
+    int client_x = clients[index].x;
+    int client_y = clients[index].y;
     int was_focused = focused == index;
+    if (!client_destroyed) {
+        XUnmapWindow(display, client);
+        XReparentWindow(display, client, root, client_x, client_y);
+        XRemoveFromSaveSet(display, client);
+    }
     XDestroyWindow(display, frame);
     for (int i = index; i + 1 < client_count; ++i) {
         clients[i] = clients[i + 1];
@@ -474,32 +562,20 @@ static void close_focused(void)
 
     Atom protocols = XInternAtom(display, "WM_PROTOCOLS", False);
     Atom delete_window = XInternAtom(display, "WM_DELETE_WINDOW", False);
-    Atom *supported = NULL;
-    int count = 0;
-    int supports_delete = XGetWMProtocols(display, clients[focused].client,
-                                          &supported, &count);
-    for (int i = 0; supports_delete && i < count; ++i) {
-        if (supported[i] == delete_window) {
-            XEvent message;
-            memset(&message, 0, sizeof(message));
-            message.xclient.type = ClientMessage;
-            message.xclient.window = clients[focused].client;
-            message.xclient.message_type = protocols;
-            message.xclient.format = 32;
-            message.xclient.data.l[0] = (long)delete_window;
-            message.xclient.data.l[1] = CurrentTime;
-            XSendEvent(display, clients[focused].client, False, NoEventMask,
-                       &message);
-            if (supported != NULL) {
-                XFree(supported);
-            }
-            return;
-        }
+    Window client = clients[focused].client;
+    if (client_supports_protocol(client, delete_window)) {
+        XEvent message;
+        memset(&message, 0, sizeof(message));
+        message.xclient.type = ClientMessage;
+        message.xclient.window = client;
+        message.xclient.message_type = protocols;
+        message.xclient.format = 32;
+        message.xclient.data.l[0] = (long)delete_window;
+        message.xclient.data.l[1] = CurrentTime;
+        XSendEvent(display, client, False, NoEventMask, &message);
+        return;
     }
-    if (supported != NULL) {
-        XFree(supported);
-    }
-    XKillClient(display, clients[focused].client);
+    XKillClient(display, client);
 }
 
 static void draw_taskbar_monitor(size_t monitor_index)
@@ -615,6 +691,10 @@ static void sync_taskbars(void)
                 (unsigned int)monitor_layout[i].width, TASKBAR_HEIGHT, 0,
                 CopyFromParent, InputOutput, CopyFromParent,
                 CWOverrideRedirect | CWBackPixel | CWEventMask, &attributes);
+            if (taskbar_windows[i] != None) {
+                XStoreName(display, taskbar_windows[i],
+                           "Field Desktop taskbar");
+            }
         } else {
             XMoveResizeWindow(
                 display, taskbar_windows[i], monitor_layout[i].x,
@@ -651,31 +731,7 @@ static void relayout_for_screen_size(void)
     for (int i = 0; i < client_count; ++i) {
         ManagedWindow *managed = &clients[i];
         MonitorGeometry monitor = monitor_for_client(managed);
-        int max_width = monitor.width - RESIZE_BORDER;
-        int available_height = monitor.height -
-            (taskbar_enabled ? TASKBAR_HEIGHT : 0);
-        int max_height = available_height - TITLE_HEIGHT - RESIZE_BORDER;
-        if (max_width >= MIN_WIDTH && managed->width > max_width) {
-            managed->width = max_width;
-        }
-        if (max_height >= MIN_HEIGHT && managed->height > max_height) {
-            managed->height = max_height;
-        }
-        int max_x = monitor.x + monitor.width - managed->width - RESIZE_BORDER;
-        int max_y = monitor.y + available_height - managed->height -
-                    TITLE_HEIGHT - RESIZE_BORDER;
-        if (managed->x > max_x) {
-            managed->x = max_x > monitor.x ? max_x : monitor.x;
-        }
-        if (managed->y > max_y) {
-            managed->y = max_y > monitor.y ? max_y : monitor.y;
-        }
-        if (managed->x < monitor.x) {
-            managed->x = monitor.x;
-        }
-        if (managed->y < monitor.y) {
-            managed->y = monitor.y;
-        }
+        constrain_window(managed, monitor);
         arrange_client(i);
     }
     draw_taskbar();
@@ -936,6 +992,12 @@ int main(int argc, char **argv)
                                  event.xconfigurerequest.value_mask, &changes);
             } else {
                 ManagedWindow *managed = &clients[index];
+                if (event.xconfigurerequest.value_mask & CWX) {
+                    managed->x = event.xconfigurerequest.x;
+                }
+                if (event.xconfigurerequest.value_mask & CWY) {
+                    managed->y = event.xconfigurerequest.y;
+                }
                 if (event.xconfigurerequest.value_mask & CWWidth) {
                     managed->width = event.xconfigurerequest.width < MIN_WIDTH
                         ? MIN_WIDTH : event.xconfigurerequest.width;
@@ -944,6 +1006,7 @@ int main(int argc, char **argv)
                     managed->height = event.xconfigurerequest.height < MIN_HEIGHT
                         ? MIN_HEIGHT : event.xconfigurerequest.height;
                 }
+                constrain_window(managed, monitor_for_client(managed));
                 arrange_client(index);
             }
         } else if (event.type == UnmapNotify) {
@@ -959,7 +1022,15 @@ int main(int argc, char **argv)
         } else if (event.type == DestroyNotify) {
             int index = find_client(event.xdestroywindow.window);
             if (index >= 0 && clients[index].client == event.xdestroywindow.window) {
-                forget_client(index);
+                forget_client(index, 1);
+                if (switcher_window != None) {
+                    show_switcher();
+                }
+            }
+        } else if (event.type == UnmapNotify) {
+            int index = find_client(event.xunmap.window);
+            if (index >= 0 && clients[index].client == event.xunmap.window) {
+                forget_client(index, 0);
                 if (switcher_window != None) {
                     show_switcher();
                 }
@@ -1111,6 +1182,8 @@ int main(int argc, char **argv)
                     clients[index].x = origin_x + dx;
                     clients[index].y = origin_y + dy;
                 }
+                constrain_window(&clients[index],
+                                 monitor_for_client(&clients[index]));
                 arrange_client(index);
             }
         } else if (event.type == ButtonRelease) {

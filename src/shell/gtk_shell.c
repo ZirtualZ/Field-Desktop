@@ -5,13 +5,13 @@
 #include "icon_themes.h"
 #include "launcher.h"
 #include "settings.h"
+#include "../user_config.h"
 
 #include <glib-unix.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/extensions/Xrandr.h>
 
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,25 +61,11 @@ void shell_update_styles(ShellState *state)
     gtk_css_provider_load_from_string(state->styles, css);
 }
 
-static void settings_path(char *path, size_t size)
-{
-    const char *home = getenv("HOME");
-    if (home == NULL || home[0] == '\0') {
-        path[0] = '\0';
-        return;
-    }
-    int length = snprintf(path, size, "%s/.config/simple-desktop/features",
-                         home);
-    if (length < 0 || (size_t)length >= size) {
-        path[0] = '\0';
-    }
-}
-
 static void load_settings(ShellState *state)
 {
-    char path[1200];
-    settings_path(path, sizeof(path));
-    FILE *file = path[0] != '\0' ? fopen(path, "r") : NULL;
+    char *path = field_config_path("features");
+    FILE *file = path != NULL ? fopen(path, "r") : NULL;
+    g_free(path);
     if (file == NULL) {
         return;
     }
@@ -118,47 +104,16 @@ void shell_publish_features(ShellState *state)
 int shell_save_settings(ShellState *state)
 {
     shell_publish_features(state);
-    char path[1200];
-    settings_path(path, sizeof(path));
-    if (path[0] == '\0') {
-        fprintf(stderr, "Cannot save desktop settings without a home directory.\n");
-        return 0;
-    }
-    const char *home = getenv("HOME");
-    char config_directory[1200];
-    int config_length = snprintf(config_directory, sizeof(config_directory),
-                                 "%s/.config", home);
-    if (config_length < 0 || (size_t)config_length >= sizeof(config_directory) ||
-        (mkdir(config_directory, 0700) != 0 && errno != EEXIST)) {
-        perror("Could not create user configuration directory");
-        return 0;
-    }
-    char directory[1200];
-    int length = snprintf(directory, sizeof(directory),
-                          "%s/.config/simple-desktop", home);
-    if (length < 0 || (size_t)length >= sizeof(directory) ||
-        (mkdir(directory, 0700) != 0 && errno != EEXIST)) {
-        perror("Could not create desktop settings directory");
-        return 0;
-    }
-    FILE *file = fopen(path, "w");
-    if (file == NULL) {
-        perror("Could not save desktop settings");
-        return 0;
-    }
-    int failed = fprintf(file,
-                         "top_panel=%d\ndesktop_files=%d\ntaskbar=%d\n"
-                         "icon_theme=%s\n",
-                         state->top_panel, state->desktop_files,
-                         state->taskbar, state->icon_theme_id) < 0;
-    if (fclose(file) != 0) {
-        failed = 1;
-    }
-    if (failed) {
-        perror("Could not write desktop settings");
-        return 0;
-    }
-    return 1;
+    char *path = field_config_path("features");
+    char *contents = g_strdup_printf(
+        "top_panel=%d\ndesktop_files=%d\ntaskbar=%d\nicon_theme=%s\n",
+        state->top_panel, state->desktop_files, state->taskbar,
+        state->icon_theme_id);
+    int saved = path != NULL && contents != NULL &&
+                field_config_write_atomic(path, contents);
+    g_free(contents);
+    g_free(path);
+    return saved;
 }
 
 static int launch_terminal(ShellState *state)
@@ -198,11 +153,30 @@ static gboolean desktop_items_changed(gint fd, GIOCondition condition,
     if ((condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL)) != 0) {
         fprintf(stderr, "Desktop folder watcher stopped unexpectedly.\n");
         state->items_source = 0;
+        desktop_items_watch(&state->desktop_items);
+        if (state->desktop_items.watch_fd >= 0) {
+            state->items_source = g_unix_fd_add(
+                state->desktop_items.watch_fd,
+                G_IO_IN | G_IO_ERR | G_IO_HUP | G_IO_NVAL,
+                desktop_items_changed, state);
+        }
         return G_SOURCE_REMOVE;
     }
-    if ((condition & G_IO_IN) != 0 &&
-        desktop_items_handle_changes(&state->desktop_items)) {
-        shell_refresh_desktop_windows(state);
+    if ((condition & G_IO_IN) != 0) {
+        int changed = desktop_items_handle_changes(&state->desktop_items);
+        if (changed > 0) {
+            shell_refresh_desktop_windows(state);
+        } else if (changed < 0) {
+            state->items_source = 0;
+            desktop_items_watch(&state->desktop_items);
+            if (state->desktop_items.watch_fd >= 0) {
+                state->items_source = g_unix_fd_add(
+                    state->desktop_items.watch_fd,
+                    G_IO_IN | G_IO_ERR | G_IO_HUP | G_IO_NVAL,
+                    desktop_items_changed, state);
+            }
+                    return G_SOURCE_REMOVE;
+        }
     }
     (void)fd;
     return G_SOURCE_CONTINUE;
@@ -213,7 +187,14 @@ static void process_x_events(ShellState *state)
     while (XPending(state->xdisplay) > 0) {
         XEvent event;
         XNextEvent(state->xdisplay, &event);
-        if (event.type == ClientMessage &&
+        if (state->randr_event_base != 0 &&
+            (event.type == state->randr_event_base + RRScreenChangeNotify ||
+             event.type == state->randr_event_base + RRNotify)) {
+            if (event.type == state->randr_event_base + RRScreenChangeNotify) {
+                XRRUpdateConfiguration(&event);
+            }
+            shell_refresh_desktop_windows(state);
+        } else if (event.type == ClientMessage &&
             event.xclient.window == state->command_window &&
             event.xclient.message_type == state->command_atom &&
             event.xclient.data.l[0] == 1) {
@@ -233,24 +214,6 @@ static gboolean x_events_ready(gint fd, GIOCondition condition, gpointer data)
     }
     process_x_events(state);
     (void)fd;
-    return G_SOURCE_CONTINUE;
-}
-
-static gboolean refresh_monitors(gpointer data)
-{
-    ShellState *state = data;
-    MonitorGeometry current[SHELL_MAX_MONITORS];
-    size_t count = monitor_layout_get(state->xdisplay,
-                                      DefaultRootWindow(state->xdisplay),
-                                      current, SHELL_MAX_MONITORS);
-    int changed = count != state->monitor_count;
-    for (size_t i = 0; !changed && i < count; ++i) {
-        changed = memcmp(&current[i], &state->monitors[i],
-                         sizeof(current[i])) != 0;
-    }
-    if (changed) {
-        shell_refresh_desktop_windows(state);
-    }
     return G_SOURCE_CONTINUE;
 }
 
@@ -297,9 +260,9 @@ static void create_command_window(ShellState *state)
     }
     XSelectInput(state->xdisplay, root, PropertyChangeMask |
                  StructureNotifyMask);
-    int event_base;
     int error_base;
-    if (XRRQueryExtension(state->xdisplay, &event_base, &error_base)) {
+    if (XRRQueryExtension(state->xdisplay, &state->randr_event_base,
+                          &error_base)) {
         long event_mask = monitor_layout_event_mask(state->xdisplay);
         if (event_mask != 0) {
             XRRSelectInput(state->xdisplay, root, event_mask);
@@ -329,7 +292,6 @@ static void application_activate(GtkApplication *application, gpointer data)
             G_IO_IN | G_IO_ERR | G_IO_HUP | G_IO_NVAL,
             desktop_items_changed, state);
     }
-    state->monitor_source = g_timeout_add_seconds(2, refresh_monitors, state);
     if (state->window_manager > 0) {
         state->wm_source = g_child_watch_add(
             state->window_manager, window_manager_exited, state);
@@ -362,6 +324,7 @@ int gtk_shell_run(int argc, char **argv, pid_t window_manager)
         memset(&state->desktop_items, 0, sizeof(state->desktop_items));
         state->desktop_items.watch_fd = -1;
         state->desktop_items.watch_id = -1;
+        state->desktop_items.parent_watch_id = -1;
     }
 
     GtkApplication *application = gtk_application_new(
@@ -376,9 +339,6 @@ int gtk_shell_run(int argc, char **argv, pid_t window_manager)
     }
     if (state->items_source != 0) {
         g_source_remove(state->items_source);
-    }
-    if (state->monitor_source != 0) {
-        g_source_remove(state->monitor_source);
     }
     if (state->wm_source != 0) {
         g_source_remove(state->wm_source);

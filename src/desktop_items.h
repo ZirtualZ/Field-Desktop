@@ -22,11 +22,14 @@ typedef struct {
     size_t count;
     size_t capacity;
     char directory[DESKTOP_ITEM_PATH_SIZE];
+    char parent_directory[DESKTOP_ITEM_PATH_SIZE];
     int watch_fd;
     int watch_id;
+    int parent_watch_id;
 } DesktopItems;
 
 int desktop_items_init(DesktopItems *desktop, size_t capacity);
+int desktop_items_watch(DesktopItems *desktop);
 void desktop_items_destroy(DesktopItems *desktop);
 int desktop_items_refresh(DesktopItems *desktop);
 int desktop_items_handle_changes(DesktopItems *desktop);

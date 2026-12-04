@@ -1,4 +1,7 @@
 /simple-desktop
 /simple-wm
+/tests/check-core
+/tests/wm-capacity
+/prototypes/webkitgtk/webkit-shell
 *.o
 /tests/screenshots/
