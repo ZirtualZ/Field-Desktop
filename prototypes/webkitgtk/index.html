@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Field</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="panel" aria-label="Desktop panel">
+    <button class="brand" type="button" data-action="home">FIELD</button>
+    <div class="panel-actions">
+      <button class="panel-button" type="button" data-action="launcher">
+        <span class="button-mark" aria-hidden="true">+</span>
+        Applications
+      </button>
+      <span class="panel-rule" aria-hidden="true"></span>
+      <span class="clock" id="clock">--:--</span>
+      <button class="panel-button settings-trigger" type="button" data-action="settings">
+        Settings
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="welcome" aria-label="Desktop">
+      <p class="eyebrow">WORKSPACE 01</p>
+      <h1>Make room<br>for the work.</h1>
+      <p class="welcome-note">Your applications are ready when you are.</p>
+      <button class="open-launcher" type="button" data-action="launcher">
+        Browse applications <span aria-hidden="true">↗</span>
+      </button>
+    </section>
+    <aside class="desktop-shortcuts" aria-label="Common applications">
+      <button class="shortcut" type="button" data-app="Files">
+        <span class="shortcut-icon icon-files" aria-hidden="true">F</span>
+        <span>Files</span>
+      </button>
+      <button class="shortcut" type="button" data-app="Terminal">
+        <span class="shortcut-icon icon-terminal" aria-hidden="true">&gt;_</span>
+        <span>Terminal</span>
+      </button>
+      <button class="shortcut" type="button" data-app="Browser">
+        <span class="shortcut-icon icon-browser" aria-hidden="true">B</span>
+        <span>Browser</span>
+      </button>
+    </aside>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </main>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <section class="floating-window launcher" id="launcher" role="dialog"
+           aria-modal="true" aria-labelledby="launcher-title" hidden>
+    <header class="window-heading">
+      <div>
+        <p class="eyebrow">APPLICATIONS</p>
+        <h2 id="launcher-title">Find your next tool</h2>
+      </div>
+      <button class="close-button" type="button" data-action="close" aria-label="Close launcher">×</button>
+    </header>
+    <label class="search-box">
+      <span aria-hidden="true">⌕</span>
+      <input id="app-search" type="search" placeholder="Search applications" autocomplete="off">
+      <kbd>/</kbd>
+    </label>
+    <div class="app-grid" id="app-grid">
+      <button class="app-tile" type="button" data-app="Files" data-search="files folders">
+        <span class="app-icon icon-files">F</span><span>Files</span><small>Browse documents</small>
+      </button>
+      <button class="app-tile" type="button" data-app="Terminal" data-search="terminal shell console">
+        <span class="app-icon icon-terminal">&gt;_</span><span>Terminal</span><small>Command line</small>
+      </button>
+      <button class="app-tile" type="button" data-app="Browser" data-search="browser web internet">
+        <span class="app-icon icon-browser">B</span><span>Browser</span><small>Explore the web</small>
+      </button>
+      <button class="app-tile" type="button" data-app="Settings" data-search="settings preferences">
+        <span class="app-icon icon-settings">S</span><span>Settings</span><small>Shape your desktop</small>
+      </button>
+      <button class="app-tile" type="button" data-app="Calendar" data-search="calendar dates">
+        <span class="app-icon icon-calendar">12</span><span>Calendar</span><small>Keep your time</small>
+      </button>
+      <button class="app-tile" type="button" data-app="Notes" data-search="notes writing">
+        <span class="app-icon icon-notes">N</span><span>Notes</span><small>Capture a thought</small>
+      </button>
+    </div>
+    <p class="empty-state" id="empty-state" hidden>No matching applications</p>
+    <footer class="window-footer"><span>6 applications</span><span>FIELD / DESKTOP</span></footer>
+  </section>
+
+  <section class="floating-window settings" id="settings" role="dialog"
+           aria-modal="true" aria-labelledby="settings-title" hidden>
+    <header class="window-heading">
+      <div>
+        <p class="eyebrow">PERSONALIZE</p>
+        <h2 id="settings-title">Desktop settings</h2>
+      </div>
+      <button class="close-button" type="button" data-action="close" aria-label="Close settings">×</button>
+    </header>
+    <nav class="settings-tabs" aria-label="Settings pages">
+      <button class="settings-tab is-active" type="button" data-tab="appearance">Appearance</button>
+      <button class="settings-tab" type="button" data-tab="desktop">Desktop</button>
+    </nav>
+    <div class="settings-page" data-page="appearance">
+      <h3>Colour</h3>
+      <p>Choose an accent for your workspace.</p>
+      <div class="swatches" role="group" aria-label="Accent colour">
+        <button class="swatch is-selected" type="button" data-accent="mint" aria-label="Mint accent"></button>
+        <button class="swatch swatch-coral" type="button" data-accent="coral" aria-label="Coral accent"></button>
+        <button class="swatch swatch-gold" type="button" data-accent="gold" aria-label="Gold accent"></button>
+        <button class="swatch swatch-blue" type="button" data-accent="blue" aria-label="Blue accent"></button>
+      </div>
+      <label class="setting-row"><span><strong>Reduce motion</strong><small>Use fewer transitions</small></span><input type="checkbox" id="reduce-motion"></label>
+    </div>
+    <div class="settings-page" data-page="desktop" hidden>
+      <h3>Workspace</h3>
+      <p>Keep the desktop calm and focused.</p>
+      <label class="setting-row"><span><strong>Show desktop shortcuts</strong><small>Common applications on the desktop</small></span><input type="checkbox" id="show-shortcuts" checked></label>
+      <label class="setting-row"><span><strong>Show top panel</strong><small>Application access and clock</small></span><input type="checkbox" id="show-panel" checked></label>
+    </div>
+    <footer class="window-footer"><span>Changes apply immediately</span><span>FIELD / SETTINGS</span></footer>
+  </section>
+</body>
+</html>
