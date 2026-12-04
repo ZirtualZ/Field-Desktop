@@ -82,8 +82,9 @@ static int copy_app_info(GDesktopAppInfo *info, const char *path,
                          Application *application, int allow_no_display)
 {
     if (g_desktop_app_info_get_is_hidden(info) ||
-        g_desktop_app_info_get_boolean(info, "Terminal") ||
-        (!allow_no_display && !g_app_info_should_show(G_APP_INFO(info)))) {
+        (!allow_no_display && !g_app_info_should_show(G_APP_INFO(info))) ||
+        (allow_no_display &&
+         !g_desktop_app_info_get_show_in(info, NULL))) {
         return 0;
     }
     char *try_exec = g_desktop_app_info_get_string(info, "TryExec");
@@ -94,65 +95,14 @@ static int copy_app_info(GDesktopAppInfo *info, const char *path,
         return 0;
     }
 
-<<<<<<< HEAD
-    int in_entry = 0;
-    int valid_type = 0;
-    int hidden = 0;
-    int no_display = 0;
-    char *line = NULL;
-    size_t line_capacity = 0;
-    ssize_t line_length;
-    while ((line_length = getline(&line, &line_capacity, file)) >= 0) {
-        (void)line_length;
-        char *text = trim(line);
-        if (text[0] == '\0' || text[0] == '#' || text[0] == ';') {
-            continue;
-        }
-        if (text[0] == '[') {
-            in_entry = strcmp(text, "[Desktop Entry]") == 0;
-            continue;
-        }
-        if (!in_entry) {
-            continue;
-        }
-
-        char *equals = strchr(text, '=');
-        if (equals == NULL) {
-            continue;
-        }
-        *equals++ = '\0';
-        char *key = trim(text);
-        char *value = trim(equals);
-        if (strcmp(key, "Type") == 0) {
-            valid_type = strcmp(value, "Application") == 0;
-        } else if (strcmp(key, "Name") == 0) {
-            snprintf(application->name, sizeof(application->name), "%s", value);
-        } else if (strcmp(key, "Exec") == 0) {
-            snprintf(application->exec, sizeof(application->exec), "%s", value);
-        } else if (strcmp(key, "TryExec") == 0 &&
-                   !executable_available(value)) {
-            hidden = 1;
-        } else if (strcmp(key, "Hidden") == 0 && strcmp(value, "true") == 0) {
-            hidden = 1;
-        } else if (strcmp(key, "NoDisplay") == 0 &&
-                   strcmp(value, "true") == 0) {
-            no_display = 1;
-        } else if (strcmp(key, "Terminal") == 0 &&
-                   strcmp(value, "true") == 0) {
-            application->terminal = 1;
-        } else if (strcmp(key, "Categories") == 0) {
-            snprintf(application->categories, sizeof(application->categories),
-                     "%s", value);
-        } else if (strcmp(key, "Icon") == 0) {
-            snprintf(application->icon, sizeof(application->icon), "%s", value);
-        }
-=======
     copy_text(application->name, sizeof(application->name),
               g_app_info_get_name(G_APP_INFO(info)));
     copy_text(application->exec, sizeof(application->exec),
               g_app_info_get_commandline(G_APP_INFO(info)));
     copy_text(application->executable, sizeof(application->executable),
               g_app_info_get_executable(G_APP_INFO(info)));
+    application->terminal =
+        g_desktop_app_info_get_boolean(info, "Terminal");
     copy_text(application->categories, sizeof(application->categories),
               g_desktop_app_info_get_categories(info));
     copy_text(application->desktop_id, sizeof(application->desktop_id),
@@ -161,7 +111,6 @@ static int copy_app_info(GDesktopAppInfo *info, const char *path,
               g_desktop_app_info_get_filename(info));
     if (application->path[0] == '\0') {
         copy_text(application->path, sizeof(application->path), path);
->>>>>>> d098df8 (Fix desktop process and session stability)
     }
     copy_icon(application, g_app_info_get_icon(G_APP_INFO(info)));
     return 1;
@@ -258,110 +207,17 @@ int application_matches(const Application *application, const char *query)
 
 static void application_child_exited(GPid pid, gint status, gpointer data)
 {
-<<<<<<< HEAD
-    for (size_t i = 0; i < count; ++i) {
-        free(arguments[i]);
-    }
-}
-
-static int append_argument(char **arguments, size_t *count,
-                           const char *value, size_t length)
-{
-    if (*count >= MAX_EXEC_ARGUMENTS) {
-        return 0;
-    }
-    char *argument = strndup(value, length);
-    if (argument == NULL) {
-        return 0;
-    }
-    arguments[(*count)++] = argument;
-    return 1;
-}
-
-static int has_category(const Application *application, const char *category);
-
-static int build_arguments(const Application *application, char **arguments,
-                           size_t *argument_count)
-{
-    const char *cursor = application->exec;
-    size_t count = 0;
-    while (*cursor != '\0') {
-        while (isspace((unsigned char)*cursor)) {
-            ++cursor;
-        }
-        if (*cursor == '\0') {
-            break;
-        }
-
-        char token[APPLICATION_EXEC_SIZE];
-        size_t token_length = 0;
-        int quoted = 0;
-        int has_field_code = 0;
-        while (*cursor != '\0' && (quoted || !isspace((unsigned char)*cursor))) {
-            char character = *cursor++;
-            if (character == '"') {
-                quoted = !quoted;
-            } else if (character == '\\' && *cursor != '\0') {
-                if (token_length + 1 >= sizeof(token)) {
-                    free_arguments(arguments, count);
-                    return 0;
-                }
-                token[token_length++] = *cursor++;
-            } else if (character == '%' && *cursor != '\0') {
-                char code = *cursor++;
-                if (code == '%' || code == 'c' || code == 'k') {
-                    const char *replacement = code == '%' ? "%" :
-                        (code == 'c' ? application->name : application->path);
-                    size_t replacement_length = strlen(replacement);
-                    if (replacement_length >= sizeof(token) - token_length) {
-                        free_arguments(arguments, count);
-                        return 0;
-                    }
-                    memcpy(token + token_length, replacement, replacement_length);
-                    token_length += replacement_length;
-                } else if (code == 'f' || code == 'F' || code == 'u' ||
-                           code == 'U' || code == 'i') {
-                    has_field_code = 1;
-                } else {
-                    fprintf(stderr, "Unsupported field code %%%c in %s\n",
-                            code, application->path);
-                    free_arguments(arguments, count);
-                    return 0;
-                }
-            } else {
-                if (token_length + 1 >= sizeof(token)) {
-                    free_arguments(arguments, count);
-                    return 0;
-                }
-                token[token_length++] = character;
-            }
-        }
-        if (quoted) {
-            free_arguments(arguments, count);
-            return 0;
-        }
-        if (token_length > 0) {
-            token[token_length] = '\0';
-            if (!append_argument(arguments, &count, token, token_length)) {
-                free_arguments(arguments, count);
-                return 0;
-            }
-        } else if (has_field_code) {
-            continue;
-        }
-    }
-
-    if (count == 0) {
-        return 0;
-    }
-    arguments[count] = NULL;
-    *argument_count = count;
-    return 1;
-=======
     (void)status;
     (void)data;
     g_spawn_close_pid(pid);
->>>>>>> d098df8 (Fix desktop process and session stability)
+}
+
+static void application_child_started(GDesktopAppInfo *info, GPid pid,
+                                      gpointer data)
+{
+    (void)info;
+    (void)data;
+    g_child_watch_add(pid, application_child_exited, NULL);
 }
 
 static int launch_arguments(char **arguments)
@@ -378,123 +234,8 @@ static int launch_arguments(char **arguments)
     return 1;
 }
 
-int application_launch(const Application *application)
+static int launch_desktop_app_info(const Application *application)
 {
-<<<<<<< HEAD
-    return application_launch_with_catalog(application, NULL, 0);
-}
-
-static const char *terminal_option(const char *executable)
-{
-    const char *name = strrchr(executable, '/');
-    name = name != NULL ? name + 1 : executable;
-    if (strcmp(name, "gnome-terminal") == 0) {
-        return "--";
-    }
-    if (strcmp(name, "xfce4-terminal") == 0) {
-        return "-x";
-    }
-    if (strcmp(name, "konsole") == 0 || strcmp(name, "xterm") == 0 ||
-        strcmp(name, "alacritty") == 0 || strcmp(name, "kitty") == 0 ||
-        strcmp(name, "foot") == 0 || strcmp(name, "urxvt") == 0 ||
-        strcmp(name, "st") == 0 || strcmp(name, "wezterm") == 0) {
-        return "-e";
-    }
-    return NULL;
-}
-
-static int launch_in_terminal(const Application *terminal,
-                              const Application *application)
-{
-    char *terminal_arguments[MAX_EXEC_ARGUMENTS + 1] = {0};
-    char *application_arguments[MAX_EXEC_ARGUMENTS + 1] = {0};
-    size_t terminal_count = 0;
-    size_t application_count = 0;
-    if (!build_arguments(terminal, terminal_arguments, &terminal_count) ||
-        !build_arguments(application, application_arguments,
-                         &application_count)) {
-        free_arguments(terminal_arguments, terminal_count);
-        free_arguments(application_arguments, application_count);
-        return 0;
-    }
-
-    const char *option = terminal_option(terminal_arguments[0]);
-    if (option == NULL || application_count + 2 > MAX_EXEC_ARGUMENTS + 1) {
-        free_arguments(terminal_arguments, terminal_count);
-        free_arguments(application_arguments, application_count);
-        return 0;
-    }
-
-    char *arguments[MAX_EXEC_ARGUMENTS + 1] = {0};
-    size_t count = 0;
-    arguments[count++] = terminal_arguments[0];
-    arguments[count++] = (char *)option;
-    for (size_t i = 0; i < application_count; ++i) {
-        arguments[count++] = application_arguments[i];
-    }
-    arguments[count] = NULL;
-    int launched = launch_arguments(arguments);
-    free_arguments(terminal_arguments, terminal_count);
-    free_arguments(application_arguments, application_count);
-    return launched;
-}
-
-static int launch_with_terminal_catalog(const Application *application,
-                                        const Application *applications,
-                                        size_t count)
-{
-    for (size_t i = 0; i < count; ++i) {
-        if (!applications[i].terminal &&
-            has_category(&applications[i], "TerminalEmulator") &&
-            launch_in_terminal(&applications[i], application)) {
-            return 1;
-        }
-    }
-
-    static const char *const terminals[] = {
-        "xfce4-terminal", "konsole", "xterm", "gnome-terminal",
-        "alacritty", "kitty", "foot", "urxvt", "st", "wezterm"
-    };
-    for (size_t i = 0; i < sizeof(terminals) / sizeof(terminals[0]); ++i) {
-        if (!executable_available(terminals[i])) {
-            continue;
-        }
-        Application terminal = {0};
-        snprintf(terminal.exec, sizeof(terminal.exec), "%s", terminals[i]);
-        if (launch_in_terminal(&terminal, application)) {
-            return 1;
-        }
-    }
-    fprintf(stderr, "No supported terminal emulator is installed.\n");
-    return 0;
-}
-
-int application_launch_with_catalog(const Application *application,
-                                    const Application *applications,
-                                    size_t count)
-{
-    if (application == NULL) {
-        fprintf(stderr, "Cannot launch an empty application.\n");
-        return 0;
-    }
-    char *arguments[MAX_EXEC_ARGUMENTS + 1] = {0};
-    size_t argument_count = 0;
-    if (!build_arguments(application, arguments, &argument_count)) {
-        fprintf(stderr, "Invalid Exec entry in %s\n", application->path);
-        return 0;
-    }
-
-    int launched;
-    if (application->terminal) {
-        free_arguments(arguments, argument_count);
-        return launch_with_terminal_catalog(application, applications, count);
-    }
-    launched = launch_arguments(arguments);
-    free_arguments(arguments, argument_count);
-=======
-    if (application == NULL) {
-        return 0;
-    }
     GDesktopAppInfo *info = application->path[0] != '\0'
         ? g_desktop_app_info_new_from_filename(application->path)
         : g_desktop_app_info_new(application->desktop_id);
@@ -505,7 +246,9 @@ int application_launch_with_catalog(const Application *application,
         return 0;
     }
     GError *error = NULL;
-    int launched = g_app_info_launch(G_APP_INFO(info), NULL, NULL, &error);
+    int launched = g_desktop_app_info_launch_uris_as_manager(
+        info, NULL, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
+        NULL, NULL, application_child_started, NULL, &error);
     if (!launched) {
         fprintf(stderr, "Could not start application %s: %s\n",
                 application->name,
@@ -513,8 +256,25 @@ int application_launch_with_catalog(const Application *application,
     }
     g_clear_error(&error);
     g_object_unref(info);
->>>>>>> d098df8 (Fix desktop process and session stability)
     return launched;
+}
+
+int application_launch_with_catalog(const Application *application,
+                                    const Application *applications,
+                                    size_t count)
+{
+    if (application == NULL) {
+        fprintf(stderr, "Cannot launch an empty application.\n");
+        return 0;
+    }
+    (void)applications;
+    (void)count;
+    return launch_desktop_app_info(application);
+}
+
+int application_launch(const Application *application)
+{
+    return application_launch_with_catalog(application, NULL, 0);
 }
 
 int application_open_path(const char *path)

@@ -175,7 +175,7 @@ static gboolean desktop_items_changed(gint fd, GIOCondition condition,
                     G_IO_IN | G_IO_ERR | G_IO_HUP | G_IO_NVAL,
                     desktop_items_changed, state);
             }
-                    return G_SOURCE_REMOVE;
+            return G_SOURCE_REMOVE;
         }
     }
     (void)fd;

@@ -516,6 +516,8 @@ static void forget_client(int index, int client_destroyed)
     int client_y = clients[index].y;
     int was_focused = focused == index;
     if (!client_destroyed) {
+        XSelectInput(display, client, NoEventMask);
+        XUngrabButton(display, AnyButton, AnyModifier, client);
         XUnmapWindow(display, client);
         XReparentWindow(display, client, root, client_x, client_y);
         XRemoveFromSaveSet(display, client);
@@ -542,16 +544,7 @@ static void forget_client(int index, int client_destroyed)
 
 static void unmanage_client(int index)
 {
-    if (index < 0 || index >= client_count) {
-        return;
-    }
-    Window client = clients[index].client;
-    int x = clients[index].x;
-    int y = clients[index].y;
-    XSelectInput(display, client, NoEventMask);
-    XReparentWindow(display, client, root, x, y);
-    XRemoveFromSaveSet(display, client);
-    forget_client(index);
+    forget_client(index, 0);
 }
 
 static void close_focused(void)
@@ -1009,11 +1002,20 @@ int main(int argc, char **argv)
                 constrain_window(managed, monitor_for_client(managed));
                 arrange_client(index);
             }
+        } else if (event.type == ReparentNotify) {
+            int index = find_client(event.xreparent.window);
+            if (index >= 0 &&
+                clients[index].client == event.xreparent.window &&
+                event.xreparent.parent != clients[index].frame) {
+                unmanage_client(index);
+                if (switcher_window != None) {
+                    show_switcher();
+                }
+            }
         } else if (event.type == UnmapNotify) {
             int index = find_client(event.xunmap.window);
             if (index >= 0 &&
-                clients[index].client == event.xunmap.window &&
-                !event.xunmap.send_event) {
+                clients[index].client == event.xunmap.window) {
                 unmanage_client(index);
                 if (switcher_window != None) {
                     show_switcher();
@@ -1023,14 +1025,6 @@ int main(int argc, char **argv)
             int index = find_client(event.xdestroywindow.window);
             if (index >= 0 && clients[index].client == event.xdestroywindow.window) {
                 forget_client(index, 1);
-                if (switcher_window != None) {
-                    show_switcher();
-                }
-            }
-        } else if (event.type == UnmapNotify) {
-            int index = find_client(event.xunmap.window);
-            if (index >= 0 && clients[index].client == event.xunmap.window) {
-                forget_client(index, 0);
                 if (switcher_window != None) {
                     show_switcher();
                 }
@@ -1226,5 +1220,6 @@ int main(int argc, char **argv)
     }
 
     close_switcher();
+    free(clients);
     return 0;
 }

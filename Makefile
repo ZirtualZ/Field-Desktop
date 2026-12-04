@@ -13,11 +13,7 @@ BINDIR ?= $(PREFIX)/bin
 XSESSIONDIR ?= /usr/share/xsessions
 DESTDIR ?=
 
-<<<<<<< HEAD
-.PHONY: all clean install check-gtk check-applications
-=======
-.PHONY: all clean install check check-gtk
->>>>>>> d098df8 (Fix desktop process and session stability)
+.PHONY: all clean install check check-gtk check-applications
 
 all: simple-desktop simple-wm
 
@@ -56,7 +52,7 @@ check-gtk:
 		exit 1; \
 	}
 
-check-applications:
+check-applications: | check-gtk
 	sh ./tests/check-applications.sh
 
 simple-desktop: $(DESKTOP_SOURCES) $(DESKTOP_HEADERS) | check-gtk

@@ -17,11 +17,8 @@ typedef struct {
     char desktop_id[APPLICATION_ID_SIZE];
     char categories[256];
     char icon[128];
-<<<<<<< HEAD
     int terminal;
-=======
     char executable[APPLICATION_EXEC_SIZE];
->>>>>>> d098df8 (Fix desktop process and session stability)
 } Application;
 
 typedef enum {

@@ -124,8 +124,9 @@ static void check_applications(const char *root)
 
     char *hidden_user = g_build_filename(user_apps, "shadow.desktop", NULL);
     char *hidden_system = g_build_filename(system_apps, "shadow.desktop", NULL);
-      char *terminal_path = g_build_filename(user_apps, "terminal.desktop", NULL);
-      char *missing_path = g_build_filename(user_apps, "missing.desktop", NULL);
+            char *terminal_path = g_build_filename(user_apps, "terminal.desktop", NULL);
+            char *missing_path = g_build_filename(user_apps, "missing.desktop", NULL);
+            char *nodisplay_path = g_build_filename(user_apps, "nodisplay.desktop", NULL);
     CHECK(write_file(hidden_user,
           "[Desktop Entry]\nType=Application\nName=Hidden override\n"
           "Exec=/bin/echo hidden\nHidden=true\n"),
@@ -141,6 +142,10 @@ static void check_applications(const char *root)
           "[Desktop Entry]\nType=Application\nName=Missing executable\n"
           "Exec=/bin/echo missing\nTryExec=/field-desktop-does-not-exist\n"),
           "write missing executable fixture");
+    CHECK(write_file(nodisplay_path,
+          "[Desktop Entry]\nType=Application\nName=No menu entry\n"
+          "Exec=/bin/echo nodisplay\nNoDisplay=true\n"),
+          "write NoDisplay fixture");
 
     char *short_lived_path = g_build_filename(user_apps, "short-lived.desktop",
                                                NULL);
@@ -158,25 +163,37 @@ static void check_applications(const char *root)
           "desktop-entry executable is retained");
     CHECK(strcmp(application.icon, "utilities-terminal") == 0,
           "themed icon name is retained");
+    CHECK(!application_load_desktop_file(nodisplay_path, &application, 0),
+          "NoDisplay entries are excluded from normal launcher loading");
+    CHECK(application_load_desktop_file(nodisplay_path, &application, 1),
+          "explicit desktop items may load NoDisplay entries");
 
     Application applications[16];
     size_t count = applications_load(applications,
                                      sizeof(applications) / sizeof(applications[0]));
     int found_localized = 0;
     int found_hidden = 0;
-      int found_terminal = 0;
-      int found_missing = 0;
+            int found_terminal = 0;
+            int found_missing = 0;
+            int found_nodisplay = 0;
     for (size_t i = 0; i < count; ++i) {
         found_localized |= strcmp(applications[i].name, "Nom localise") == 0;
         found_hidden |= strcmp(applications[i].name, "System fallback") == 0;
             found_terminal |= strcmp(applications[i].name, "Terminal only") == 0;
             found_missing |= strcmp(applications[i].name,
                                                 "Missing executable") == 0;
+            found_nodisplay |= strcmp(applications[i].name, "No menu entry") == 0;
     }
     CHECK(found_localized, "application discovery includes nested XDG entries");
     CHECK(!found_hidden, "hidden user entry masks the lower-priority system app");
-      CHECK(!found_terminal, "Terminal=true entries remain excluded from launcher");
-      CHECK(!found_missing, "missing TryExec entries remain excluded");
+    CHECK(found_terminal, "Terminal=true entries remain available in launcher");
+    CHECK(!found_missing, "missing TryExec entries remain excluded");
+    CHECK(!found_nodisplay,
+          "NoDisplay entries are excluded from application discovery");
+    Application terminal_application;
+    CHECK(application_load_desktop_file(terminal_path, &terminal_application, 0) &&
+          terminal_application.terminal,
+          "Terminal=true metadata is preserved for GIO terminal launching");
 
     Application short_lived;
     CHECK(application_load_desktop_file(short_lived_path, &short_lived, 0),
@@ -195,8 +212,9 @@ static void check_applications(const char *root)
     g_free(app_path);
     g_free(hidden_user);
     g_free(hidden_system);
-      g_free(terminal_path);
-      g_free(missing_path);
+            g_free(terminal_path);
+            g_free(missing_path);
+            g_free(nodisplay_path);
     g_free(short_lived_path);
     g_free(data_home);
     g_free(data_dirs);
@@ -260,7 +278,7 @@ int main(void)
     if (failures != 0) {
         fprintf(stderr, "%d core test(s) failed.\n", failures);
     }
-      remove_tree(root);
-      g_free(root);
+            remove_tree(root);
+            g_free(root);
     return failures == 0 ? 0 : 1;
 }
